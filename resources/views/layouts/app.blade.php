@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', 'Dashboard') · WAgent UMKM</title>
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
@@ -25,6 +26,8 @@
                        class="{{ request()->routeIs('orders.*') ? 'text-green-700 font-semibold' : 'text-gray-600 hover:text-green-700' }}">Pesanan</a>
                     <a href="{{ route('logs.index') }}"
                        class="{{ request()->routeIs('logs.*') ? 'text-green-700 font-semibold' : 'text-gray-600 hover:text-green-700' }}">Log Agen</a>
+                    <a href="{{ route('simulator') }}"
+                       class="{{ request()->routeIs('simulator') ? 'text-green-700 font-semibold' : 'text-gray-600 hover:text-green-700' }}">Simulasi Chat</a>
                 </div>
             </div>
             <div class="flex items-center gap-4 text-sm">
