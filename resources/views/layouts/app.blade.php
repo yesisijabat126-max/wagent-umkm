@@ -35,6 +35,8 @@
                 </div>
             </div>
             <div class="flex items-center gap-4 text-sm">
+                <a href="{{ route('settings.index') }}"
+                   class="{{ request()->routeIs('settings.*') ? 'text-green-700 font-semibold' : 'text-gray-600 hover:text-green-700' }}">⚙️ Pengaturan</a>
                 <span class="text-gray-500">{{ auth()->user()->name }}</span>
                 <form method="POST" action="{{ route('logout') }}">
                     @csrf

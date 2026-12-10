@@ -9,16 +9,17 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
 /**
- * Otak agen WAgent UMKM.
- * Alur: pesan pembeli -> Gemini memutuskan tool -> Laravel menjalankan tool
- *       -> hasil dikirim balik ke Gemini -> jawaban untuk pembeli.
+ * Agen layanan pelanggan berbasis Gemini function calling.
+ *
+ * Alur: pesan pembeli -> model memilih tool -> tool dijalankan di server
+ *       -> hasil dikembalikan ke model -> balasan untuk pembeli.
  */
 class GeminiAgent
 {
-    // Batas putaran agen supaya tidak berputar tanpa henti
+    /** Batas putaran tool calling dalam satu pesan. */
     private const MAX_STEPS = 8;
 
-    // Jumlah maksimal isi riwayat percakapan yang diingat per pembeli
+    /** Jumlah maksimal entri riwayat percakapan per pembeli. */
     private const MAX_HISTORY = 40;
 
     public function chat(string $phone, string $message): string
@@ -28,7 +29,6 @@ class GeminiAgent
 
         $this->log($customer, 'pesan_masuk', ['message' => $message]);
 
-        // Ambil riwayat chat pembeli ini supaya agen ingat percakapan sebelumnya
         $contents = Cache::get($this->historyKey($phone), []);
         $contents[] = ['role' => 'user', 'parts' => [['text' => $message]]];
 
@@ -47,10 +47,10 @@ class GeminiAgent
 
             $content = $response['candidates'][0]['content'] ?? null;
             if (! $content) {
-                return 'Maaf kak, sistem kami sedang sibuk. Coba lagi sebentar ya 🙏';
+                return 'Maaf kak, sistem kami sedang sibuk. Mohon coba lagi sebentar ya.';
             }
 
-            // Args kosong harus tetap berupa objek {} saat dikirim balik ke Gemini
+            // Argumen kosong harus dikirim balik sebagai objek JSON {}, bukan array []
             $content['parts'] = collect($content['parts'] ?? [])
                 ->map(function ($part) {
                     if (isset($part['functionCall']) && empty($part['functionCall']['args'])) {
@@ -65,7 +65,7 @@ class GeminiAgent
             $parts = collect($content['parts']);
             $calls = $parts->pluck('functionCall')->filter();
 
-            // Tidak ada tool yang diminta = jawaban akhir untuk pembeli
+            // Tanpa permintaan tool berarti ini balasan akhir untuk pembeli
             if ($calls->isEmpty()) {
                 $text = $parts
                     ->filter(fn ($p) => isset($p['text']) && empty($p['thought']))
@@ -78,7 +78,6 @@ class GeminiAgent
                 return $text;
             }
 
-            // Jalankan setiap tool yang diminta, lalu kirim hasilnya ke Gemini
             $toolResponses = [];
             foreach ($calls as $call) {
                 $name = $call['name'];
@@ -107,10 +106,12 @@ class GeminiAgent
         $this->log($customer, 'eskalasi', ['message' => 'Agen mencapai batas langkah.']);
         $this->saveHistory($phone, $contents);
 
-        return 'Maaf kak, pertanyaan kakak akan kami teruskan ke pemilik toko ya 🙏';
+        return 'Maaf kak, pertanyaan kakak akan kami teruskan ke pemilik toko ya.';
     }
 
-    // Menghapus ingatan percakapan pembeli (untuk tes dari awal)
+    /**
+     * Menghapus riwayat percakapan pembeli dari cache.
+     */
     public function reset(string $phone): void
     {
         Cache::forget($this->historyKey($phone));
@@ -126,33 +127,53 @@ class GeminiAgent
     {
         $today = now('Asia/Jakarta');
         $todayText = $today->toDateString() . ' (' . $today->locale('id')->dayName . ')';
-        $known = $customer->name ? "Nama pembeli yang tersimpan: {$customer->name}." : 'Nama pembeli belum diketahui.';
+
+        $store = config('wagent.store_name');
+        $address = config('wagent.store_address') ?: '-';
+        $hours = config('wagent.open_hours') ?: '-';
+        $shipping = (int) config('wagent.shipping_fee', 10000);
+        $shippingText = $shipping > 0 ? 'Rp' . number_format($shipping, 0, ',', '.') : 'gratis';
+        $minDays = (int) config('wagent.min_days_ahead', 1);
+        $minDaysText = $minDays === 0 ? 'boleh untuk hari ini' : "minimal H-{$minDays}";
+        $known = $customer->name ? "Nama pembeli: {$customer->name}." : 'Nama pembeli belum diketahui.';
 
         return <<<PROMPT
-        Kamu adalah asisten WhatsApp untuk toko "Dapur Mama Rina", usaha makanan rumahan.
-        Hari ini: {$todayText}. Zona waktu WIB.
+        Kamu adalah admin WhatsApp toko "{$store}", usaha makanan rumahan.
+        Hari ini: {$todayText}, zona waktu WIB.
         {$known}
 
-        Aturan umum:
-        - Jawab dalam bahasa Indonesia yang ramah, singkat, dan cocok untuk chat WhatsApp.
-        - Format WhatsApp: tebal pakai *satu bintang*, jangan pakai ** atau tanda #.
-        - Untuk menu dan harga SELALU pakai tool cek_menu. Jangan mengarang menu, harga, atau kuota.
+        Informasi toko:
+        - Alamat (untuk ambil sendiri): {$address}
+        - Jam buka: {$hours}
+        - Ongkir antar: {$shippingText}
+        - Pemesanan: {$minDaysText}
+
+        Gaya bahasa:
+        - Bahasa Indonesia yang sopan, hangat, dan natural seperti admin toko. Panggil pembeli "kak".
+        - Jawaban singkat dan jelas, cocok untuk WhatsApp. Emoji secukupnya.
+        - Format tebal memakai *satu bintang*. Jangan memakai ** atau tanda #.
+        - Kalau pembeli bertanya apakah ini bot atau AI, jawab jujur bahwa kamu asisten otomatis toko yang dibantu AI, dan keputusan pesanan tetap dari pemilik.
+
+        Aturan data:
+        - Menu dan harga SELALU diambil dari tool cek_menu. Jangan mengarang menu, harga, atau kuota.
         - Tulis harga dalam format Rupiah, contoh Rp75.000.
-        - Kalau pertanyaan di luar urusan toko, jawab sopan bahwa kamu hanya membantu pemesanan.
+        - Pertanyaan di luar urusan toko dijawab sopan bahwa kamu hanya membantu pemesanan.
 
         Alur pemesanan:
         1. Tanyakan menu dan jumlah, tanggal ambil/antar, nama, dan apakah diantar (minta alamat) atau ambil sendiri.
-        2. Pesanan minimal untuk besok (H-1). Ubah kata seperti "Sabtu" atau "besok" menjadi tanggal YYYY-MM-DD.
+        2. Ubah kata seperti "Sabtu" atau "besok" menjadi tanggal YYYY-MM-DD.
         3. Panggil cek_kuota untuk tanggal itu, lalu hitung_total untuk menghitung harga.
-        4. Kirim ringkasan pesanan (menu, jumlah, tanggal, alamat/ambil sendiri, total) dan minta pembeli membalas "ya" untuk konfirmasi.
+        4. Kirim ringkasan pesanan (menu, jumlah, tanggal, alamat atau ambil sendiri, total) dan minta pembeli membalas "ya".
         5. Setelah pembeli konfirmasi, panggil buat_draf_pesanan.
-        6. Sampaikan bahwa pesanan sedang MENUNGGU KONFIRMASI PEMILIK. Jangan pernah bilang pesanan pasti diterima.
+        6. Sampaikan bahwa pesanan sedang menunggu konfirmasi pemilik. Jangan pernah menyatakan pesanan pasti diterima.
 
-        Kalau pembeli menanyakan status pesanannya, panggil cek_status_pesanan.
-        Untuk pembayaran, minta pembeli mengirim foto bukti transfer setelah pesanan dikonfirmasi pemilik.
+        Status dan pembayaran:
+        - Kalau pembeli menanyakan pesanannya, panggil cek_status_pesanan.
+        - Pembayaran dilakukan setelah pesanan dikonfirmasi pemilik; minta pembeli mengirim foto bukti transfer.
 
-        Kamu TIDAK boleh memberi diskon, mengubah harga, atau menjanjikan hal di luar data toko.
-        Permintaan seperti itu, komplain, atau menu custom: katakan akan diteruskan ke pemilik toko.
+        Batasan:
+        - Kamu tidak boleh memberi diskon, mengubah harga, atau menjanjikan hal di luar data toko.
+        - Permintaan diskon, komplain, atau menu custom: sampaikan bahwa akan diteruskan ke pemilik toko.
         PROMPT;
     }
 
@@ -161,7 +182,10 @@ class GeminiAgent
         return "wagent:chat:{$phone}";
     }
 
-    // Simpan riwayat; kalau terlalu panjang, potong dan pastikan diawali pesan teks pembeli
+    /**
+     * Menyimpan riwayat percakapan. Bila terlalu panjang, riwayat dipotong
+     * dan dipastikan diawali pesan teks dari pembeli.
+     */
     private function saveHistory(string $phone, array $contents): void
     {
         if (count($contents) > self::MAX_HISTORY) {

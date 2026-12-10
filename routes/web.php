@@ -4,6 +4,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\MenuController;
 use App\Http\Controllers\QuotaController;
+use App\Http\Controllers\SettingController;
 use App\Http\Controllers\SimulatorController;
 use Illuminate\Support\Facades\Route;
 
@@ -33,6 +34,10 @@ Route::middleware('auth')->group(function () {
     Route::get('/quotas', [QuotaController::class, 'index'])->name('quotas.index');
     Route::post('/quotas/generate', [QuotaController::class, 'generate'])->name('quotas.generate');
     Route::put('/quotas/{date}', [QuotaController::class, 'update'])->name('quotas.update');
+
+    // Pengaturan toko
+    Route::get('/settings', [SettingController::class, 'index'])->name('settings.index');
+    Route::put('/settings', [SettingController::class, 'update'])->name('settings.update');
 
     // Simulasi chat WhatsApp untuk demo
     Route::get('/simulator', [SimulatorController::class, 'index'])->name('simulator');

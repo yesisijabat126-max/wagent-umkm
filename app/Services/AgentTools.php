@@ -11,19 +11,18 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Kumpulan tool yang boleh dipanggil agen AI.
- * Gemini hanya MEMINTA tool dijalankan; Laravel yang benar-benar menjalankannya.
+ * Tool yang dapat dipanggil agen.
+ * Model hanya meminta tool dijalankan; eksekusi dan validasi dilakukan di sini.
  */
 class AgentTools
 {
-    // Ongkir flat kalau pesanan diantar (0 kalau ambil sendiri)
-    public const SHIPPING_FEE = 10000;
-
     public function __construct(private Customer $customer)
     {
     }
 
-    // Deklarasi tool yang dikirim ke Gemini (nama, deskripsi, parameter)
+    /**
+     * Deklarasi tool dalam format function calling Gemini.
+     */
     public static function declarations(): array
     {
         $itemsSchema = [
@@ -90,7 +89,9 @@ class AgentTools
         ];
     }
 
-    // Menjalankan tool sesuai nama yang diminta Gemini
+    /**
+     * Menjalankan tool berdasarkan nama yang diminta model.
+     */
     public function run(string $name, array $args): array
     {
         return match ($name) {
@@ -144,7 +145,7 @@ class AgentTools
             return $resolved;
         }
 
-        $shipping = $diantar ? self::SHIPPING_FEE : 0;
+        $shipping = $diantar ? $this->shippingFee() : 0;
 
         return [
             'rincian' => $resolved['lines'],
@@ -180,7 +181,7 @@ class AgentTools
             return ['error' => 'Alamat antar belum diisi. Tanyakan alamat ke pembeli.'];
         }
 
-        $shipping = $diantar ? self::SHIPPING_FEE : 0;
+        $shipping = $diantar ? $this->shippingFee() : 0;
         $total = $resolved['subtotal'] + $shipping;
 
         $order = DB::transaction(function () use ($args, $date, $resolved, $diantar, $alamat, $shipping, $total) {
@@ -210,7 +211,7 @@ class AgentTools
                 ]);
             }
 
-            // HUMAN-IN-THE-LOOP: pesanan belum diterima sampai pemilik menyetujui
+            // Pesanan belum mengikat sampai pemilik menyetujui (human-in-the-loop)
             Approval::create([
                 'order_id' => $order->id,
                 'action' => 'terima_pesanan',
@@ -254,7 +255,9 @@ class AgentTools
         ];
     }
 
-    // Label status pesanan yang mudah dipahami pembeli
+    /**
+     * Label status pesanan untuk ditampilkan ke pembeli dan pemilik.
+     */
     public static function statusLabel(string $status): string
     {
         return match ($status) {
@@ -269,7 +272,9 @@ class AgentTools
         };
     }
 
-    // Mencocokkan nama menu dari pembeli dengan database dan menghitung harga
+    /**
+     * Mencocokkan item pesanan dengan menu aktif dan menghitung harga dari database.
+     */
     private function resolveItems(array $items): array
     {
         if (empty($items)) {
@@ -315,7 +320,10 @@ class AgentTools
         return ['lines' => $lines, 'subtotal' => $subtotal, 'quantity' => $quantity];
     }
 
-    // Mengubah teks tanggal jadi Carbon; mengembalikan pesan error (string) kalau tidak valid
+    /**
+     * Mengubah teks tanggal menjadi Carbon.
+     * Mengembalikan pesan error (string) bila format salah atau melanggar batas minimal pemesanan.
+     */
     private function parseDate(string $tanggal): Carbon|string
     {
         try {
@@ -324,12 +332,26 @@ class AgentTools
             return "Format tanggal '{$tanggal}' tidak dikenali. Gunakan YYYY-MM-DD.";
         }
 
-        $tomorrow = now('Asia/Jakarta')->addDay()->startOfDay();
-        if ($date->lt($tomorrow)) {
-            return 'Pesanan minimal untuk besok (H-1). Tanggal ' . $date->toDateString() . ' tidak bisa dipilih.';
+        $minDays = $this->minDaysAhead();
+        $earliest = now('Asia/Jakarta')->startOfDay()->addDays($minDays);
+
+        if ($date->lt($earliest)) {
+            return $minDays === 0
+                ? 'Tanggal ' . $date->toDateString() . ' sudah lewat.'
+                : "Pesanan minimal H-{$minDays}. Tanggal paling cepat: " . $earliest->toDateString() . '.';
         }
 
         return $date;
+    }
+
+    private function shippingFee(): int
+    {
+        return (int) config('wagent.shipping_fee', 10000);
+    }
+
+    private function minDaysAhead(): int
+    {
+        return (int) config('wagent.min_days_ahead', 1);
     }
 
     private function generateCode(): string
