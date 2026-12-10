@@ -7,14 +7,15 @@ use App\Models\Approval;
 use App\Models\Customer;
 use App\Models\Order;
 use App\Services\ApprovalService;
+use App\Services\Notifier;
+use App\Support\OrderStatus;
 use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
-    // Status pesanan yang dihitung sebagai omzet (sudah disetujui pemilik)
-    private const STATUS_OMZET = ['menunggu_pembayaran', 'lunas', 'diproduksi', 'selesai'];
+    /** Status pesanan yang dihitung sebagai omzet (sudah dibayar). */
+    private const STATUS_OMZET = ['lunas', 'diproduksi', 'selesai'];
 
-    // Beranda: ringkasan + antrian persetujuan + aktivitas agen terbaru
     public function index()
     {
         $stats = [
@@ -40,7 +41,6 @@ class DashboardController extends Controller
         return view('dashboard.index', compact('stats', 'approvals', 'logs'));
     }
 
-    // HUMAN-IN-THE-LOOP: pemilik klik "Setujui"
     public function approve(Approval $approval, ApprovalService $service)
     {
         $result = $service->decide($approval, true, 'dashboard');
@@ -48,7 +48,6 @@ class DashboardController extends Controller
         return back()->with($result['ok'] ? 'success' : 'error', $result['message']);
     }
 
-    // HUMAN-IN-THE-LOOP: pemilik klik "Tolak"
     public function reject(Request $request, Approval $approval, ApprovalService $service)
     {
         $alasan = $request->validate(['alasan' => ['nullable', 'string', 'max:200']])['alasan'] ?? null;
@@ -58,7 +57,6 @@ class DashboardController extends Controller
         return back()->with($result['ok'] ? 'success' : 'error', $result['message']);
     }
 
-    // Daftar semua pesanan, bisa difilter per status
     public function orders(Request $request)
     {
         $status = $request->query('status');
@@ -72,7 +70,33 @@ class DashboardController extends Controller
         return view('dashboard.orders', compact('orders', 'status'));
     }
 
-    // Log keputusan agen (bukti tool calling)
+    /**
+     * Memajukan status pesanan setelah lunas: diproduksi, lalu selesai.
+     */
+    public function updateStatus(Order $order, Notifier $notifier)
+    {
+        $next = OrderStatus::NEXT[$order->status][0] ?? null;
+
+        if (! $next) {
+            return back()->with('error', "Status pesanan {$order->code} tidak bisa diubah dari tahap ini.");
+        }
+
+        $order->update(['status' => $next]);
+
+        $name = $order->customer->name ?: 'kak';
+        $message = $next === 'diproduksi'
+            ? "Halo kak {$name}, pesanan *{$order->code}* sedang kami siapkan."
+            : "Halo kak {$name}, pesanan *{$order->code}* sudah siap. "
+                . ($order->address
+                    ? 'Pesanan segera kami antar ke alamat kakak.'
+                    : 'Silakan diambil di ' . config('wagent.store_address') . '.')
+                . ' Terima kasih sudah berbelanja di ' . config('wagent.store_name') . '.';
+
+        $notifier->toCustomer($order->customer, $message, $order->id);
+
+        return back()->with('success', "Pesanan {$order->code} kini berstatus " . OrderStatus::label($next) . '. Pembeli sudah dikabari.');
+    }
+
     public function logs()
     {
         $logs = AgentLog::with('customer')

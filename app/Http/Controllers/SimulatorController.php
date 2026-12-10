@@ -5,12 +5,13 @@ namespace App\Http\Controllers;
 use App\Models\AgentLog;
 use App\Models\Customer;
 use App\Services\GeminiAgent;
+use App\Services\PaymentProofService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 
 /**
- * Halaman simulasi chat WhatsApp.
- * Dipakai untuk demo: pembeli chat di sini, agen menjawab dengan tool calling,
- * dan notifikasi dari pemilik (setelah menyetujui/menolak) ikut muncul.
+ * Simulasi chat WhatsApp untuk pengujian dan demo.
+ * Pesan teks dilayani agen; foto dianggap bukti transfer.
  */
 class SimulatorController extends Controller
 {
@@ -19,7 +20,6 @@ class SimulatorController extends Controller
         return view('dashboard.simulator');
     }
 
-    // Ambil isi percakapan seorang pembeli dari log agen
     public function messages(Request $request)
     {
         $phone = $request->validate(['phone' => ['required', 'string', 'max:20']])['phone'];
@@ -38,25 +38,31 @@ class SimulatorController extends Controller
                 'from' => $log->type === 'pesan_masuk' ? 'buyer' : 'agent',
                 'type' => $log->type,
                 'text' => $log->message,
+                'image' => isset($log->input['image']) ? Storage::url($log->input['image']) : null,
                 'time' => $log->created_at->format('H:i'),
             ]);
 
         return response()->json(['messages' => $messages]);
     }
 
-    // Pembeli mengirim pesan, agen menjawab
-    public function send(Request $request, GeminiAgent $agent)
+    public function send(Request $request, GeminiAgent $agent, PaymentProofService $payments)
     {
         $data = $request->validate([
             'phone' => ['required', 'string', 'max:20'],
-            'message' => ['required', 'string', 'max:1000'],
+            'message' => ['nullable', 'string', 'max:1000', 'required_without:image'],
+            'image' => ['nullable', 'image', 'max:4096'],
         ]);
 
-        // Agen bisa butuh beberapa panggilan ke Gemini, beri waktu lebih lama
         set_time_limit(120);
 
         try {
-            $reply = $agent->chat($data['phone'], $data['message']);
+            if ($request->hasFile('image')) {
+                $customer = Customer::firstOrCreate(['phone' => $data['phone']]);
+                $path = $request->file('image')->store('payment-proofs', 'public');
+                $reply = $payments->handle($customer, $path, $data['message'] ?? null);
+            } else {
+                $reply = $agent->chat($data['phone'], $data['message']);
+            }
 
             return response()->json(['ok' => true, 'reply' => $reply]);
         } catch (\Throwable $e) {
@@ -69,7 +75,6 @@ class SimulatorController extends Controller
         }
     }
 
-    // Hapus ingatan percakapan agen untuk pembeli ini (riwayat log tetap ada)
     public function reset(Request $request, GeminiAgent $agent)
     {
         $phone = $request->validate(['phone' => ['required', 'string', 'max:20']])['phone'];

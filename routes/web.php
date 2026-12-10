@@ -24,6 +24,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/approvals/{approval}/approve', [DashboardController::class, 'approve'])->name('approvals.approve');
     Route::post('/approvals/{approval}/reject', [DashboardController::class, 'reject'])->name('approvals.reject');
     Route::get('/orders', [DashboardController::class, 'orders'])->name('orders.index');
+    Route::patch('/orders/{order}/status', [DashboardController::class, 'updateStatus'])->name('orders.status');
     Route::get('/logs', [DashboardController::class, 'logs'])->name('logs.index');
 
     // Kelola menu

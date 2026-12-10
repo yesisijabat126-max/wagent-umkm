@@ -3,30 +3,17 @@
 @section('title', 'Pesanan')
 
 @section('content')
-    @php
-        $rupiah = fn ($n) => 'Rp' . number_format($n, 0, ',', '.');
-        $statuses = [
-            'menunggu_persetujuan' => 'bg-yellow-100 text-yellow-800',
-            'menunggu_pembayaran' => 'bg-blue-100 text-blue-800',
-            'lunas' => 'bg-green-100 text-green-800',
-            'diproduksi' => 'bg-purple-100 text-purple-800',
-            'selesai' => 'bg-gray-200 text-gray-800',
-            'ditolak' => 'bg-red-100 text-red-800',
-            'dibatalkan' => 'bg-red-100 text-red-800',
-        ];
-    @endphp
+    @php($rupiah = fn ($n) => 'Rp' . number_format((int) $n, 0, ',', '.'))
 
-    <h1 class="text-2xl font-bold mb-4">📦 Pesanan</h1>
+    <h1 class="text-2xl font-bold mb-4">Pesanan</h1>
 
     {{-- Filter status --}}
     <div class="flex flex-wrap gap-2 mb-6 text-sm">
         <a href="{{ route('orders.index') }}"
            class="rounded-full px-3 py-1 border {{ ! $status ? 'bg-green-600 text-white border-green-600' : 'bg-white' }}">Semua</a>
-        @foreach ($statuses as $key => $color)
+        @foreach (\App\Support\OrderStatus::LABELS as $key => $label)
             <a href="{{ route('orders.index', ['status' => $key]) }}"
-               class="rounded-full px-3 py-1 border {{ $status === $key ? 'bg-green-600 text-white border-green-600' : 'bg-white' }}">
-                {{ \App\Services\AgentTools::statusLabel($key) }}
-            </a>
+               class="rounded-full px-3 py-1 border {{ $status === $key ? 'bg-green-600 text-white border-green-600' : 'bg-white' }}">{{ $label }}</a>
         @endforeach
     </div>
 
@@ -40,12 +27,14 @@
                     <th class="px-4 py-3">Tanggal</th>
                     <th class="px-4 py-3">Total</th>
                     <th class="px-4 py-3">Status</th>
+                    <th class="px-4 py-3 text-right">Aksi</th>
                 </tr>
             </thead>
             <tbody class="divide-y">
                 @forelse ($orders as $order)
-                    <tr>
-                        <td class="px-4 py-3 font-semibold">{{ $order->code }}</td>
+                    @php($next = \App\Support\OrderStatus::NEXT[$order->status] ?? null)
+                    <tr class="align-top">
+                        <td class="px-4 py-3 font-semibold whitespace-nowrap">{{ $order->code }}</td>
                         <td class="px-4 py-3">
                             {{ $order->customer?->name ?? '-' }}
                             <div class="text-xs text-gray-500">{{ $order->customer?->phone }}</div>
@@ -61,14 +50,29 @@
                         </td>
                         <td class="px-4 py-3 whitespace-nowrap font-semibold">{{ $rupiah($order->total) }}</td>
                         <td class="px-4 py-3">
-                            <span class="rounded-full px-2 py-1 text-xs font-semibold {{ $statuses[$order->status] ?? 'bg-gray-100' }}">
-                                {{ \App\Services\AgentTools::statusLabel($order->status) }}
+                            <span class="rounded-full px-2 py-1 text-xs font-semibold whitespace-nowrap {{ \App\Support\OrderStatus::color($order->status) }}">
+                                {{ \App\Support\OrderStatus::label($order->status) }}
                             </span>
+                            @if ($order->payment_proof)
+                                <div class="mt-1">
+                                    <a href="{{ \Illuminate\Support\Facades\Storage::url($order->payment_proof) }}" target="_blank"
+                                       class="text-xs text-green-700 hover:underline">Lihat bukti transfer</a>
+                                </div>
+                            @endif
+                        </td>
+                        <td class="px-4 py-3 text-right">
+                            @if ($next)
+                                <form method="POST" action="{{ route('orders.status', $order) }}">
+                                    @csrf
+                                    @method('PATCH')
+                                    <button class="rounded-lg bg-green-600 hover:bg-green-700 text-white px-3 py-1 whitespace-nowrap">{{ $next[1] }}</button>
+                                </form>
+                            @endif
                         </td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="6" class="px-4 py-8 text-center text-gray-500">Belum ada pesanan.</td>
+                        <td colspan="7" class="px-4 py-8 text-center text-gray-500">Belum ada pesanan.</td>
                     </tr>
                 @endforelse
             </tbody>
