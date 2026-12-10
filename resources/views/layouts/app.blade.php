@@ -24,6 +24,10 @@
                     </a>
                     <a href="{{ route('orders.index') }}"
                        class="{{ request()->routeIs('orders.*') ? 'text-green-700 font-semibold' : 'text-gray-600 hover:text-green-700' }}">Pesanan</a>
+                    <a href="{{ route('menus.index') }}"
+                       class="{{ request()->routeIs('menus.*') ? 'text-green-700 font-semibold' : 'text-gray-600 hover:text-green-700' }}">Menu</a>
+                    <a href="{{ route('quotas.index') }}"
+                       class="{{ request()->routeIs('quotas.*') ? 'text-green-700 font-semibold' : 'text-gray-600 hover:text-green-700' }}">Kuota</a>
                     <a href="{{ route('logs.index') }}"
                        class="{{ request()->routeIs('logs.*') ? 'text-green-700 font-semibold' : 'text-gray-600 hover:text-green-700' }}">Log Agen</a>
                     <a href="{{ route('simulator') }}"

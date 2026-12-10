@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\MenuController;
+use App\Http\Controllers\QuotaController;
 use App\Http\Controllers\SimulatorController;
 use Illuminate\Support\Facades\Route;
 
@@ -22,6 +24,15 @@ Route::middleware('auth')->group(function () {
     Route::post('/approvals/{approval}/reject', [DashboardController::class, 'reject'])->name('approvals.reject');
     Route::get('/orders', [DashboardController::class, 'orders'])->name('orders.index');
     Route::get('/logs', [DashboardController::class, 'logs'])->name('logs.index');
+
+    // Kelola menu
+    Route::resource('menus', MenuController::class)->except('show');
+    Route::patch('/menus/{menu}/toggle', [MenuController::class, 'toggle'])->name('menus.toggle');
+
+    // Kelola kuota produksi harian
+    Route::get('/quotas', [QuotaController::class, 'index'])->name('quotas.index');
+    Route::post('/quotas/generate', [QuotaController::class, 'generate'])->name('quotas.generate');
+    Route::put('/quotas/{date}', [QuotaController::class, 'update'])->name('quotas.update');
 
     // Simulasi chat WhatsApp untuk demo
     Route::get('/simulator', [SimulatorController::class, 'index'])->name('simulator');
