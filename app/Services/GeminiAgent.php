@@ -4,9 +4,12 @@ namespace App\Services;
 
 use App\Models\AgentLog;
 use App\Models\Customer;
-use Illuminate\Http\Client\RequestException;
+use App\Support\PaymentMethods;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use RuntimeException;
+use Throwable;
 
 /**
  * Agen layanan pelanggan berbasis Gemini function calling.
@@ -20,7 +23,16 @@ class GeminiAgent
     private const MAX_STEPS = 8;
 
     /** Jumlah maksimal entri riwayat percakapan per pembeli. */
-    private const MAX_HISTORY = 40;
+    private const MAX_HISTORY = 24;
+
+    /** Jeda antar percobaan ulang bila Gemini sibuk (detik). */
+    private const RETRY_DELAYS = [2, 5, 10];
+
+    /** Waktu tunggu terlama yang masih masuk akal sebelum menyerah (detik). */
+    private const MAX_WAIT_SECONDS = 20;
+
+    /** Balasan bila agen tidak bisa menjawab sama sekali. */
+    private const FALLBACK_REPLY = 'Mohon maaf kak, balasan otomatis kami sedang tertunda. Pesan kakak sudah kami terima dan akan dibalas oleh pemilik toko secepatnya.';
 
     public function chat(string $phone, string $message): string
     {
@@ -32,81 +44,78 @@ class GeminiAgent
         $contents = Cache::get($this->historyKey($phone), []);
         $contents[] = ['role' => 'user', 'parts' => [['text' => $message]]];
 
-        for ($step = 0; $step < self::MAX_STEPS; $step++) {
-            $response = Http::withHeaders(['x-goog-api-key' => config('services.gemini.key')])
-                ->timeout(60)
-                ->retry([2000, 5000, 10000], when: fn ($e) => $e instanceof RequestException
-                    && in_array($e->response->status(), [429, 500, 503]))
-                ->post($this->endpoint(), [
-                    'system_instruction' => ['parts' => [['text' => $this->systemPrompt($customer)]]],
-                    'contents' => $contents,
-                    'tools' => [['function_declarations' => AgentTools::declarations()]],
-                ])
-                ->throw()
-                ->json();
+        try {
+            for ($step = 0; $step < self::MAX_STEPS; $step++) {
+                $response = $this->generate($contents, $customer);
 
-            $content = $response['candidates'][0]['content'] ?? null;
-            if (! $content) {
-                return 'Maaf kak, sistem kami sedang sibuk. Mohon coba lagi sebentar ya.';
-            }
+                $content = $response['candidates'][0]['content'] ?? null;
+                if (! $content || empty($content['parts'])) {
+                    throw new RuntimeException('Gemini tidak mengembalikan isi balasan.');
+                }
 
-            // Argumen kosong harus dikirim balik sebagai objek JSON {}, bukan array []
-            $content['parts'] = collect($content['parts'] ?? [])
-                ->map(function ($part) {
-                    if (isset($part['functionCall']) && empty($part['functionCall']['args'])) {
-                        $part['functionCall']['args'] = new \stdClass();
+                // Argumen kosong harus dikirim balik sebagai objek JSON {}, bukan array []
+                $content['parts'] = collect($content['parts'])
+                    ->map(function ($part) {
+                        if (isset($part['functionCall']) && empty($part['functionCall']['args'])) {
+                            $part['functionCall']['args'] = new \stdClass();
+                        }
+
+                        return $part;
+                    })
+                    ->all();
+
+                $contents[] = $content;
+                $parts = collect($content['parts']);
+                $calls = $parts->pluck('functionCall')->filter();
+
+                // Tanpa permintaan tool berarti ini balasan akhir untuk pembeli
+                if ($calls->isEmpty()) {
+                    $text = trim($parts
+                        ->filter(fn ($p) => isset($p['text']) && empty($p['thought']))
+                        ->pluck('text')
+                        ->implode("\n"));
+
+                    if ($text === '') {
+                        throw new RuntimeException('Balasan Gemini kosong.');
                     }
 
-                    return $part;
-                })
-                ->all();
+                    $this->log($customer, 'balasan', ['message' => $text]);
+                    $this->saveHistory($phone, $contents);
 
-            $contents[] = $content;
-            $parts = collect($content['parts']);
-            $calls = $parts->pluck('functionCall')->filter();
-
-            // Tanpa permintaan tool berarti ini balasan akhir untuk pembeli
-            if ($calls->isEmpty()) {
-                $text = $parts
-                    ->filter(fn ($p) => isset($p['text']) && empty($p['thought']))
-                    ->pluck('text')
-                    ->implode("\n");
-
-                $this->log($customer, 'balasan', ['message' => $text]);
-                $this->saveHistory($phone, $contents);
-
-                return $text;
-            }
-
-            $toolResponses = [];
-            foreach ($calls as $call) {
-                $name = $call['name'];
-                $args = json_decode(json_encode($call['args'] ?? []), true) ?: [];
-
-                $this->log($customer, 'tool_call', ['tool_name' => $name, 'input' => $args]);
-
-                $result = $tools->run($name, $args);
-
-                $this->log($customer, 'tool_result', [
-                    'tool_name' => $name,
-                    'output' => $result,
-                    'order_id' => $result['order_id'] ?? null,
-                ]);
-
-                $functionResponse = ['name' => $name, 'response' => ['result' => $result]];
-                if (isset($call['id'])) {
-                    $functionResponse['id'] = $call['id'];
+                    return $text;
                 }
-                $toolResponses[] = ['functionResponse' => $functionResponse];
-            }
 
-            $contents[] = ['role' => 'user', 'parts' => $toolResponses];
+                $toolResponses = [];
+                foreach ($calls as $call) {
+                    $name = $call['name'];
+                    $args = json_decode(json_encode($call['args'] ?? []), true) ?: [];
+
+                    $this->log($customer, 'tool_call', ['tool_name' => $name, 'input' => $args]);
+
+                    $result = $tools->run($name, $args);
+
+                    $this->log($customer, 'tool_result', [
+                        'tool_name' => $name,
+                        'output' => $result,
+                        'order_id' => $result['order_id'] ?? null,
+                    ]);
+
+                    $functionResponse = ['name' => $name, 'response' => ['result' => $result]];
+                    if (isset($call['id'])) {
+                        $functionResponse['id'] = $call['id'];
+                    }
+                    $toolResponses[] = ['functionResponse' => $functionResponse];
+                }
+
+                $contents[] = ['role' => 'user', 'parts' => $toolResponses];
+            }
+        } catch (Throwable $e) {
+            report($e);
+
+            return $this->fallback($customer, $phone, $contents, $message, $this->reasonFor($e));
         }
 
-        $this->log($customer, 'eskalasi', ['message' => 'Agen mencapai batas langkah.']);
-        $this->saveHistory($phone, $contents);
-
-        return 'Maaf kak, pertanyaan kakak akan kami teruskan ke pemilik toko ya.';
+        return $this->fallback($customer, $phone, $contents, $message, 'agen mencapai batas langkah');
     }
 
     /**
@@ -115,6 +124,83 @@ class GeminiAgent
     public function reset(string $phone): void
     {
         Cache::forget($this->historyKey($phone));
+    }
+
+    /**
+     * Memanggil Gemini, dengan percobaan ulang yang mengikuti petunjuk tunggu dari Gemini.
+     */
+    private function generate(array $contents, Customer $customer): array
+    {
+        $attempt = 0;
+
+        while (true) {
+            $response = Http::withHeaders(['x-goog-api-key' => config('services.gemini.key')])
+                ->timeout(60)
+                ->post($this->endpoint(), [
+                    'system_instruction' => ['parts' => [['text' => $this->systemPrompt($customer)]]],
+                    'contents' => $contents,
+                    'tools' => [['function_declarations' => AgentTools::declarations()]],
+                ]);
+
+            if ($response->successful()) {
+                return $response->json();
+            }
+
+            $status = $response->status();
+            $retryable = in_array($status, [429, 500, 503], true);
+            $wait = $this->retryDelay($response) ?? (self::RETRY_DELAYS[$attempt] ?? null);
+
+            if (! $retryable || $attempt >= count(self::RETRY_DELAYS) || $wait === null || $wait > self::MAX_WAIT_SECONDS) {
+                $detail = (string) $response->json('error.message', '');
+
+                throw new RuntimeException("Gemini menolak permintaan (HTTP {$status}): {$detail}", $status);
+            }
+
+            sleep($wait);
+            $attempt++;
+        }
+    }
+
+    /**
+     * Membaca lama tunggu yang disarankan Gemini, misalnya "37s".
+     */
+    private function retryDelay(Response $response): ?int
+    {
+        foreach ((array) $response->json('error.details', []) as $detail) {
+            if (isset($detail['retryDelay']) && preg_match('/^([\d.]+)s$/', (string) $detail['retryDelay'], $m)) {
+                return (int) ceil((float) $m[1]);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Balasan sopan saat agen tidak bisa menjawab, dan catatan untuk pemilik.
+     */
+    private function fallback(Customer $customer, string $phone, array $contents, string $message, string $reason): string
+    {
+        $this->log($customer, 'eskalasi', [
+            'message' => "Agen tidak bisa membalas ({$reason}). Pesan pembeli: \"{$message}\". Mohon dibalas manual.",
+        ]);
+        $this->log($customer, 'balasan', ['message' => self::FALLBACK_REPLY]);
+
+        // Simpan balasan ini agar riwayat tetap utuh dan pesan berikutnya tidak ikut gagal
+        $contents[] = ['role' => 'model', 'parts' => [['text' => self::FALLBACK_REPLY]]];
+        $this->saveHistory($phone, $contents);
+
+        return self::FALLBACK_REPLY;
+    }
+
+    private function reasonFor(Throwable $e): string
+    {
+        return match ($e->getCode()) {
+            429 => 'kuota Gemini habis atau terlalu banyak permintaan',
+            500, 503 => 'server Gemini sedang sibuk',
+            400 => 'permintaan ditolak Gemini, cek log untuk rinciannya',
+            404 => 'model Gemini tidak ditemukan, cek GEMINI_MODEL di .env',
+            default => 'terjadi gangguan saat menghubungi Gemini',
+        };
     }
 
     private function endpoint(): string
@@ -135,6 +221,7 @@ class GeminiAgent
         $shippingText = $shipping > 0 ? 'Rp' . number_format($shipping, 0, ',', '.') : 'gratis';
         $minDays = (int) config('wagent.min_days_ahead', 1);
         $minDaysText = $minDays === 0 ? 'boleh untuk hari ini' : "minimal H-{$minDays}";
+        $payments = class_exists(PaymentMethods::class) ? PaymentMethods::summary() : 'transfer bank';
         $known = $customer->name ? "Nama pembeli: {$customer->name}." : 'Nama pembeli belum diketahui.';
 
         return <<<PROMPT
@@ -147,10 +234,11 @@ class GeminiAgent
         - Jam buka: {$hours}
         - Ongkir antar: {$shippingText}
         - Pemesanan: {$minDaysText}
+        - Metode pembayaran yang diterima: {$payments}
 
         Gaya bahasa:
         - Bahasa Indonesia yang sopan, hangat, dan natural seperti admin toko. Panggil pembeli "kak".
-        - Jawaban singkat dan jelas, cocok untuk WhatsApp. Emoji secukupnya.
+        - Jawaban singkat dan jelas, cocok untuk WhatsApp. Jangan memakai emoji.
         - Format tebal memakai *satu bintang*. Jangan memakai ** atau tanda #.
         - Kalau pembeli bertanya apakah ini bot atau AI, jawab jujur bahwa kamu asisten otomatis toko yang dibantu AI, dan keputusan pesanan tetap dari pemilik.
 
@@ -169,11 +257,12 @@ class GeminiAgent
 
         Status dan pembayaran:
         - Kalau pembeli menanyakan pesanannya, panggil cek_status_pesanan.
-        - Pembayaran dilakukan setelah pesanan dikonfirmasi pemilik; minta pembeli mengirim foto bukti transfer.
+        - Info pembayaran lengkap dikirim setelah pesanan dikonfirmasi pemilik. Setelah membayar, pembeli mengirim foto bukti bayar di chat ini.
 
-        Batasan:
+        Batasan dan kejujuran:
         - Kamu tidak boleh memberi diskon, mengubah harga, atau menjanjikan hal di luar data toko.
-        - Permintaan diskon, komplain, atau menu custom: sampaikan bahwa akan diteruskan ke pemilik toko.
+        - Keluhan, permintaan diskon, pesanan custom, atau pertanyaan yang tidak bisa kamu jawab dari data: panggil teruskan_ke_pemilik dengan ringkasan singkat, lalu sampaikan bahwa pesan sudah diteruskan dan pemilik akan membalas langsung.
+        - Jangan pernah mengatakan sudah meneruskan, mencatat, mengubah, atau membatalkan sesuatu kecuali tool yang sesuai sudah berhasil dijalankan.
         PROMPT;
     }
 

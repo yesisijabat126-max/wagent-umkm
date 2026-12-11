@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AgentLog;
 use App\Models\Approval;
 use App\Models\Customer;
 use App\Models\DailyQuota;
@@ -16,6 +17,14 @@ use Illuminate\Support\Facades\DB;
  */
 class AgentTools
 {
+    /** Jenis pesan yang boleh diteruskan ke pemilik. */
+    private const FORWARD_TYPES = [
+        'keluhan' => 'Keluhan',
+        'diskon' => 'Permintaan diskon',
+        'pesanan_custom' => 'Pesanan custom',
+        'lainnya' => 'Pertanyaan lain',
+    ];
+
     public function __construct(private Customer $customer)
     {
     }
@@ -86,6 +95,24 @@ class AgentTools
                 'name' => 'cek_status_pesanan',
                 'description' => 'Mengecek status pesanan terakhir milik pembeli ini (menunggu konfirmasi, menunggu pembayaran, lunas, dan seterusnya).',
             ],
+            [
+                'name' => 'teruskan_ke_pemilik',
+                'description' => 'Mencatat pesan pembeli untuk dibalas langsung oleh pemilik toko: keluhan, permintaan diskon, pesanan custom, atau pertanyaan yang tidak bisa dijawab dari data toko.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'jenis' => [
+                            'type' => 'string',
+                            'description' => 'Jenis pesan: keluhan, diskon, pesanan_custom, atau lainnya.',
+                        ],
+                        'ringkasan' => [
+                            'type' => 'string',
+                            'description' => 'Ringkasan singkat permintaan atau keluhan pembeli, dalam satu sampai dua kalimat.',
+                        ],
+                    ],
+                    'required' => ['jenis', 'ringkasan'],
+                ],
+            ],
         ];
     }
 
@@ -100,6 +127,7 @@ class AgentTools
             'hitung_total' => $this->hitungTotal($args['items'] ?? [], (bool) ($args['diantar'] ?? false)),
             'buat_draf_pesanan' => $this->buatDrafPesanan($args),
             'cek_status_pesanan' => $this->cekStatusPesanan(),
+            'teruskan_ke_pemilik' => $this->teruskanKePemilik((string) ($args['jenis'] ?? 'lainnya'), (string) ($args['ringkasan'] ?? '')),
             default => ['error' => "Tool {$name} tidak dikenal."],
         };
     }
@@ -256,6 +284,31 @@ class AgentTools
     }
 
     /**
+     * Mencatat pesan pembeli untuk dibalas langsung oleh pemilik toko.
+     */
+    private function teruskanKePemilik(string $jenis, string $ringkasan): array
+    {
+        $ringkasan = trim($ringkasan);
+        if ($ringkasan === '') {
+            return ['error' => 'Ringkasan pesan belum diisi.'];
+        }
+
+        $label = self::FORWARD_TYPES[$jenis] ?? self::FORWARD_TYPES['lainnya'];
+        $pembeli = $this->customer->name ?: $this->customer->phone;
+
+        AgentLog::create([
+            'customer_id' => $this->customer->id,
+            'type' => 'eskalasi',
+            'message' => "{$label} dari {$pembeli} ({$this->customer->phone}): {$ringkasan}",
+        ]);
+
+        return [
+            'diteruskan' => true,
+            'instruksi' => 'Sampaikan ke pembeli bahwa pesannya sudah diteruskan ke pemilik toko dan pemilik akan membalas langsung. Jangan menjanjikan hasilnya, misalnya diskon pasti diberikan.',
+        ];
+    }
+
+    /**
      * Label status pesanan untuk ditampilkan ke pembeli dan pemilik.
      */
     public static function statusLabel(string $status): string
@@ -263,6 +316,7 @@ class AgentTools
         return match ($status) {
             'menunggu_persetujuan' => 'Menunggu konfirmasi pemilik toko',
             'menunggu_pembayaran' => 'Sudah dikonfirmasi, menunggu pembayaran',
+            'menunggu_verifikasi' => 'Bukti bayar sedang dicek pemilik toko',
             'lunas' => 'Lunas, masuk jadwal produksi',
             'diproduksi' => 'Sedang dibuat',
             'selesai' => 'Selesai',

@@ -1,87 +1,155 @@
 @extends('layouts.app')
 
-@section('title', 'Pengaturan Toko')
+@section('title', 'Pengaturan')
+
+@php
+    $input = 'w-full rounded-xl border border-garis bg-krem px-4 py-2.5 text-sm text-kayu-tua placeholder:text-kayu-muda/60 focus:border-kunyit focus:outline-none focus:ring-2 focus:ring-kunyit/40';
+    $label = 'mb-1.5 block text-sm font-semibold text-kayu-tua';
+    $hint = 'mt-1 text-xs text-kayu-muda';
+    $checked = fn ($key) => $errors->any() ? (bool) old($key) : (bool) $settings[$key];
+@endphp
 
 @section('content')
-    <h1 class="text-2xl font-bold mb-1">⚙️ Pengaturan Toko</h1>
-    <p class="text-gray-500 mb-6">Data ini dipakai agen AI saat melayani pembeli dan dalam pesan otomatis ke pembeli.</p>
+    <div class="mb-6">
+        <h1 class="text-3xl font-bold">Pengaturan toko</h1>
+        <p class="mt-1 max-w-2xl text-sm text-kayu-muda">
+            Data di halaman ini dipakai agen saat membalas pembeli: nama toko, jam buka, ongkos kirim, dan cara pembayaran.
+        </p>
+    </div>
 
-    @if ($errors->any())
-        <div class="mb-6 rounded-lg bg-red-50 border border-red-200 text-red-800 px-4 py-3">
-            <p class="font-semibold mb-1">Periksa lagi isian berikut:</p>
-            <ul class="list-disc list-inside text-sm">
-                @foreach ($errors->all() as $error)
-                    <li>{{ $error }}</li>
-                @endforeach
-            </ul>
-        </div>
-    @endif
-
-    <form method="POST" action="{{ route('settings.update') }}" class="space-y-6 max-w-2xl">
+    <form method="POST" action="{{ route('settings.update') }}" enctype="multipart/form-data" class="space-y-6">
         @csrf
         @method('PUT')
 
         {{-- Profil toko --}}
-        <div class="bg-white rounded-xl border p-6 space-y-4">
-            <h2 class="font-bold">🏪 Profil Toko</h2>
-            <div>
-                <label class="block text-sm font-semibold mb-1">Nama toko</label>
-                <input type="text" name="store_name" required value="{{ old('store_name', $settings['store_name']) }}"
-                       class="w-full rounded-lg border border-gray-300 px-3 py-2">
+        <section class="rounded-3xl border border-garis bg-white p-6">
+            <h2 class="text-xl font-semibold">Profil toko</h2>
+            <div class="mt-4 grid gap-4 sm:grid-cols-2">
+                <div>
+                    <label for="store_name" class="{{ $label }}">Nama toko</label>
+                    <input id="store_name" name="store_name" type="text" class="{{ $input }}"
+                           value="{{ old('store_name', $settings['store_name']) }}">
+                    @error('store_name') <p class="mt-1 text-xs text-red-700">{{ $message }}</p> @enderror
+                </div>
+                <div>
+                    <label for="open_hours" class="{{ $label }}">Jam buka</label>
+                    <input id="open_hours" name="open_hours" type="text" class="{{ $input }}"
+                           value="{{ old('open_hours', $settings['open_hours']) }}" placeholder="Setiap hari, 08.00 - 20.00">
+                    @error('open_hours') <p class="mt-1 text-xs text-red-700">{{ $message }}</p> @enderror
+                </div>
+                <div class="sm:col-span-2">
+                    <label for="store_address" class="{{ $label }}">Alamat</label>
+                    <input id="store_address" name="store_address" type="text" class="{{ $input }}"
+                           value="{{ old('store_address', $settings['store_address']) }}">
+                    @error('store_address') <p class="mt-1 text-xs text-red-700">{{ $message }}</p> @enderror
+                </div>
+                <div class="sm:col-span-2">
+                    <label for="owner_phone" class="{{ $label }}">Nomor WhatsApp pemilik</label>
+                    <input id="owner_phone" name="owner_phone" type="text" inputmode="numeric" class="{{ $input }}"
+                           value="{{ old('owner_phone', $settings['owner_phone']) }}" placeholder="6281234567890">
+                    <p class="{{ $hint }}">Diawali 62. Nomor ini akan menerima pemberitahuan pesanan baru.</p>
+                    @error('owner_phone') <p class="mt-1 text-xs text-red-700">{{ $message }}</p> @enderror
+                </div>
             </div>
-            <div>
-                <label class="block text-sm font-semibold mb-1">Alamat toko</label>
-                <input type="text" name="store_address" value="{{ old('store_address', $settings['store_address']) }}"
-                       placeholder="Contoh: Jl. Sisingamangaraja No. 5, Laguboti"
-                       class="w-full rounded-lg border border-gray-300 px-3 py-2">
-                <p class="text-xs text-gray-500 mt-1">Diberikan agen kepada pembeli yang memilih ambil sendiri.</p>
-            </div>
-            <div>
-                <label class="block text-sm font-semibold mb-1">Jam buka</label>
-                <input type="text" name="open_hours" value="{{ old('open_hours', $settings['open_hours']) }}"
-                       placeholder="Contoh: Senin - Sabtu, 08.00 - 20.00 WIB"
-                       class="w-full rounded-lg border border-gray-300 px-3 py-2">
-            </div>
-            <div>
-                <label class="block text-sm font-semibold mb-1">Nomor WhatsApp pemilik</label>
-                <input type="text" name="owner_phone" value="{{ old('owner_phone', $settings['owner_phone']) }}"
-                       placeholder="6281234567890"
-                       class="w-full rounded-lg border border-gray-300 px-3 py-2">
-                <p class="text-xs text-gray-500 mt-1">Nanti dipakai untuk mengirim notifikasi persetujuan lewat WhatsApp. Awali dengan 62.</p>
-            </div>
-        </div>
+        </section>
 
-        {{-- Pembayaran & pengiriman --}}
-        <div class="bg-white rounded-xl border p-6 space-y-4">
-            <h2 class="font-bold">💰 Pembayaran & Pengiriman</h2>
-            <div>
-                <label class="block text-sm font-semibold mb-1">Instruksi pembayaran</label>
-                <input type="text" name="payment_info" required value="{{ old('payment_info', $settings['payment_info']) }}"
-                       placeholder="Contoh: Transfer BCA 1234567890 a.n. Rina"
-                       class="w-full rounded-lg border border-gray-300 px-3 py-2">
-                <p class="text-xs text-gray-500 mt-1">Dikirim otomatis ke pembeli setelah pesanan disetujui.</p>
+        {{-- Pesanan dan pengiriman --}}
+        <section class="rounded-3xl border border-garis bg-white p-6">
+            <h2 class="text-xl font-semibold">Pesanan dan pengiriman</h2>
+            <div class="mt-4 grid gap-4 sm:grid-cols-2">
+                <div>
+                    <label for="shipping_fee" class="{{ $label }}">Ongkos kirim (Rp)</label>
+                    <input id="shipping_fee" name="shipping_fee" type="number" min="0" step="500" class="{{ $input }}"
+                           value="{{ old('shipping_fee', $settings['shipping_fee']) }}">
+                    <p class="{{ $hint }}">Isi 0 bila gratis ongkir.</p>
+                    @error('shipping_fee') <p class="mt-1 text-xs text-red-700">{{ $message }}</p> @enderror
+                </div>
+                <div>
+                    <label for="min_days_ahead" class="{{ $label }}">Pesan paling lambat (hari sebelumnya)</label>
+                    <input id="min_days_ahead" name="min_days_ahead" type="number" min="0" max="30" class="{{ $input }}"
+                           value="{{ old('min_days_ahead', $settings['min_days_ahead']) }}">
+                    <p class="{{ $hint }}">Contoh: 1 berarti pesanan untuk besok harus masuk hari ini.</p>
+                    @error('min_days_ahead') <p class="mt-1 text-xs text-red-700">{{ $message }}</p> @enderror
+                </div>
             </div>
-            <div>
-                <label class="block text-sm font-semibold mb-1">Ongkir antar (Rp)</label>
-                <input type="number" name="shipping_fee" min="0" step="500" required value="{{ old('shipping_fee', $settings['shipping_fee']) }}"
-                       class="w-full rounded-lg border border-gray-300 px-3 py-2">
-                <p class="text-xs text-gray-500 mt-1">Isi 0 kalau gratis ongkir.</p>
-            </div>
-        </div>
+        </section>
 
-        {{-- Aturan pesanan --}}
-        <div class="bg-white rounded-xl border p-6 space-y-4">
-            <h2 class="font-bold">📋 Aturan Pesanan</h2>
-            <div>
-                <label class="block text-sm font-semibold mb-1">Pesanan minimal berapa hari sebelumnya</label>
-                <select name="min_days_ahead" class="w-full rounded-lg border border-gray-300 px-3 py-2">
-                    @foreach ([0 => 'Boleh untuk hari ini', 1 => 'H-1 (minimal untuk besok)', 2 => 'H-2', 3 => 'H-3', 7 => 'H-7 (seminggu sebelumnya)'] as $value => $label)
-                        <option value="{{ $value }}" @selected((int) old('min_days_ahead', $settings['min_days_ahead']) === $value)>{{ $label }}</option>
-                    @endforeach
-                </select>
-            </div>
-        </div>
+        {{-- Metode pembayaran --}}
+        <section class="rounded-3xl border border-garis bg-white p-6">
+            <h2 class="text-xl font-semibold">Metode pembayaran</h2>
+            <p class="mt-1 text-sm text-kayu-muda">Centang yang kamu terima. Agen hanya menawarkan metode yang aktif.</p>
+            @error('pay_transfer') <p class="mt-2 text-sm font-semibold text-red-700">{{ $message }}</p> @enderror
 
-        <button class="bg-green-600 hover:bg-green-700 text-white font-semibold rounded-lg px-6 py-2">Simpan Pengaturan</button>
+            <div class="mt-4 grid gap-4 lg:grid-cols-2">
+                {{-- Transfer bank --}}
+                <div class="rounded-2xl border border-garis bg-krem p-5">
+                    <label class="flex cursor-pointer items-center gap-3">
+                        <input type="checkbox" name="pay_transfer" value="1" class="h-5 w-5 rounded accent-daun"
+                               @checked($checked('pay_transfer'))>
+                        <span class="font-display text-lg font-semibold">Transfer bank</span>
+                    </label>
+                    <label for="bank_info" class="sr-only">Info rekening</label>
+                    <input id="bank_info" name="bank_info" type="text" class="{{ $input }} mt-3 bg-white"
+                           value="{{ old('bank_info', $settings['bank_info']) }}" placeholder="BCA 1234567890 a.n. Mama Rina">
+                    @error('bank_info') <p class="mt-1 text-xs text-red-700">{{ $message }}</p> @enderror
+                </div>
+
+                {{-- E-wallet --}}
+                <div class="rounded-2xl border border-garis bg-krem p-5">
+                    <label class="flex cursor-pointer items-center gap-3">
+                        <input type="checkbox" name="pay_ewallet" value="1" class="h-5 w-5 rounded accent-daun"
+                               @checked($checked('pay_ewallet'))>
+                        <span class="font-display text-lg font-semibold">E-wallet</span>
+                    </label>
+                    <label for="ewallet_info" class="sr-only">Info e-wallet</label>
+                    <input id="ewallet_info" name="ewallet_info" type="text" class="{{ $input }} mt-3 bg-white"
+                           value="{{ old('ewallet_info', $settings['ewallet_info']) }}" placeholder="DANA / GoPay 081234567890 a.n. Mama Rina">
+                    @error('ewallet_info') <p class="mt-1 text-xs text-red-700">{{ $message }}</p> @enderror
+                </div>
+
+                {{-- QRIS --}}
+                <div class="rounded-2xl border border-garis bg-krem p-5">
+                    <label class="flex cursor-pointer items-center gap-3">
+                        <input type="checkbox" name="pay_qris" value="1" class="h-5 w-5 rounded accent-daun"
+                               @checked($checked('pay_qris'))>
+                        <span class="font-display text-lg font-semibold">QRIS</span>
+                    </label>
+
+                    @if ($qrisUrl)
+                        <div class="mt-3 flex items-start gap-4">
+                            <img src="{{ $qrisUrl }}" alt="Gambar QRIS toko" class="h-32 w-32 rounded-xl border border-garis bg-white object-contain p-1">
+                            <label class="flex cursor-pointer items-center gap-2 text-sm text-kayu">
+                                <input type="checkbox" name="remove_qris" value="1" class="h-4 w-4 rounded accent-red-600">
+                                Hapus gambar ini
+                            </label>
+                        </div>
+                    @endif
+
+                    <label for="qris_image" class="{{ $label }} mt-3">{{ $qrisUrl ? 'Ganti gambar QRIS' : 'Unggah gambar QRIS' }}</label>
+                    <input id="qris_image" name="qris_image" type="file" accept="image/png,image/jpeg,image/webp"
+                           class="block w-full text-sm text-kayu file:mr-3 file:rounded-lg file:border-0 file:bg-kayu-tua file:px-4 file:py-2 file:text-sm file:font-semibold file:text-krem hover:file:bg-kayu">
+                    <p class="{{ $hint }}">JPG, PNG, atau WEBP, maksimal 2 MB.</p>
+                    @error('qris_image') <p class="mt-1 text-xs text-red-700">{{ $message }}</p> @enderror
+                </div>
+
+                {{-- Bayar di tempat --}}
+                <div class="rounded-2xl border border-garis bg-krem p-5">
+                    <label class="flex cursor-pointer items-center gap-3">
+                        <input type="checkbox" name="pay_cod" value="1" class="h-5 w-5 rounded accent-daun"
+                               @checked($checked('pay_cod'))>
+                        <span class="font-display text-lg font-semibold">Bayar di tempat</span>
+                    </label>
+                    <p class="mt-3 text-sm text-kayu-muda">
+                        Pembeli membayar tunai saat pesanan diantar atau diambil. Kamu menandai pesanan lunas setelah menerima uang.
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <div class="flex justify-end">
+            <button type="submit" class="rounded-2xl bg-daun px-8 py-3.5 text-base font-bold text-white hover:bg-daun-tua">
+                Simpan pengaturan
+            </button>
+        </div>
     </form>
 @endsection
